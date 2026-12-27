@@ -3,6 +3,7 @@ package matching
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -28,17 +29,27 @@ type Query struct {
 
 var ErrInvalidQuery = errors.New("invalid query")
 
+// ErrUpstream wraps failures talking to the Steam Web API, so callers can
+// distinguish them from malformed input.
+var ErrUpstream = errors.New("steam api error")
+
 func customNameResolver(api *steamapi.SteamAPI, query string) (steamid.SteamID, error) {
 	steamID, err := api.ResolveVanityURL(query)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", ErrUpstream, err)
 	}
 
 	if steamID.Success != steamapi.VanityURLSuccess {
 		return 0, nil
 	}
 
-	return steamid.SteamID64(steamID.SteamID)
+	id, err := steamid.SteamID64(steamID.SteamID)
+	if err != nil {
+		// Steam claimed success but sent an unusable ID: that's Steam's
+		// fault, not the user's query.
+		return 0, fmt.Errorf("%w: unexpected steamid %q in vanity response: %w", ErrUpstream, steamID.SteamID, err)
+	}
+	return id, nil
 }
 
 func discardAPI(f func(query string) (steamid.SteamID, error)) func(api *steamapi.SteamAPI, query string) (steamid.SteamID, error) {

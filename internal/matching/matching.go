@@ -3,6 +3,7 @@ package matching
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -28,10 +29,14 @@ type Query struct {
 
 var ErrInvalidQuery = errors.New("invalid query")
 
+// ErrUpstream wraps failures talking to the Steam Web API, so callers can
+// distinguish them from malformed input.
+var ErrUpstream = errors.New("steam api error")
+
 func customNameResolver(api *steamapi.SteamAPI, query string) (steamid.SteamID, error) {
 	steamID, err := api.ResolveVanityURL(query)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", ErrUpstream, err)
 	}
 
 	if steamID.Success != steamapi.VanityURLSuccess {

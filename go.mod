@@ -5,7 +5,7 @@ go 1.21.0
 require (
 	github.com/alicebob/miniredis/v2 v2.31.1
 	github.com/go-chi/chi v1.5.5
-	github.com/plally/steamid v0.0.0-20231127035640-69b512faebb2
+	github.com/plally/steamid v0.0.3
 	github.com/redis/go-redis/v9 v9.3.0
 	github.com/stretchr/testify v1.8.4
 )

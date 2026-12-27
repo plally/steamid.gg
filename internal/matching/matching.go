@@ -43,7 +43,13 @@ func customNameResolver(api *steamapi.SteamAPI, query string) (steamid.SteamID, 
 		return 0, nil
 	}
 
-	return steamid.SteamID64(steamID.SteamID)
+	id, err := steamid.SteamID64(steamID.SteamID)
+	if err != nil {
+		// Steam claimed success but sent an unusable ID: that's Steam's
+		// fault, not the user's query.
+		return 0, fmt.Errorf("%w: unexpected steamid %q in vanity response: %w", ErrUpstream, steamID.SteamID, err)
+	}
+	return id, nil
 }
 
 func discardAPI(f func(query string) (steamid.SteamID, error)) func(api *steamapi.SteamAPI, query string) (steamid.SteamID, error) {

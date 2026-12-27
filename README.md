@@ -24,10 +24,13 @@ If `/api/resolve` can't resolve the query it returns a JSON error instead of red
 
 | Status | Meaning |
 |---|---|
-| 400 | Missing `q`, or the query doesn't look like any supported format |
+| 400 | Missing `q`, longer than 128 bytes, or doesn't look like any supported format |
 | 404 | Query looked like a vanity name/URL but no Steam user has it |
 | 502 | Steam Web API failed while resolving a vanity name |
 
 ```json
 {"Error": "no matching steam user", "MatchedAs": "Custom URL Name"}
 ```
+
+`/api/user/{steamid64}` returns `400 {"Error": "invalid steamid64"}` if the ID isn't an individual
+account's SteamID64; `/user/{steamid64}` redirects back to `/` with the error shown.

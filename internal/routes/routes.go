@@ -33,6 +33,26 @@ type routeState struct {
 	db       *db.RedisStore
 }
 
+// maxQueryLen caps resolve queries. The longest valid input is a custom URL
+// ("https://steamcommunity.com/id/" + up to 32 chars + "/", ~63 bytes), so
+// anything longer can't match and shouldn't be sent to Steam, logged, or
+// echoed back into redirect URLs.
+const maxQueryLen = 128
+
+// pathParam returns a decoded URL path parameter. chi returns the raw,
+// still-escaped segment when the request has a distinct RawPath (e.g.
+// "a%26b"), and the already-decoded one otherwise.
+func pathParam(r *http.Request, name string) string {
+	v := chi.URLParam(r, name)
+	if r.URL.RawPath == "" {
+		return v
+	}
+	if decoded, err := url.PathUnescape(v); err == nil {
+		return decoded
+	}
+	return v
+}
+
 // resolveError describes why a query couldn't be resolved to a SteamID.
 type resolveError struct {
 	Status    int    // HTTP status for the JSON API
@@ -50,6 +70,13 @@ func (s *routeState) resolveQuery(ctx context.Context, query string) (steamid.St
 			Status:  http.StatusBadRequest,
 			APIMsg:  "missing query parameter q",
 			UserMsg: "Enter a SteamID or custom URL",
+		}
+	}
+	if len(query) > maxQueryLen {
+		return 0, &resolveError{
+			Status:  http.StatusBadRequest,
+			APIMsg:  fmt.Sprintf("query too long (max %d bytes)", maxQueryLen),
+			UserMsg: "Query is too long",
 		}
 	}
 
@@ -105,7 +132,7 @@ func (s *routeState) getResolve(w http.ResponseWriter, r *http.Request) {
 	id, rerr := s.resolveQuery(r.Context(), query)
 	if rerr != nil {
 		v := url.Values{"error": {rerr.UserMsg}}
-		if query != "" {
+		if query != "" && len(query) <= maxQueryLen {
 			v.Set("q", query)
 		}
 		http.Redirect(w, r, "/?"+v.Encode(), http.StatusFound)
@@ -258,20 +285,19 @@ func (s *routeState) getUserAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	steamID, err := steamid.SteamID64(steamID64)
 	if err != nil {
-		log.With("err", err).Error("failed to parse steamid64")
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		// Client error: not logged, since the input is untrusted.
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid steamid64"})
 		return
 	}
 
 	data, err := s.buildPlayerData(ctx, steamID)
 	if err != nil {
 		log.With("err", err).Error("failed to get player summary")
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "internal server error"})
 		return
 	}
 	responses.CacheControlCacheForWeek(w, r)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(data)
+	writeJSON(w, http.StatusOK, data)
 }
 
 func (s *routeState) getUser(w http.ResponseWriter, r *http.Request) {
@@ -280,8 +306,13 @@ func (s *routeState) getUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	steamID, err := steamid.SteamID64(steamID64)
 	if err != nil {
-		log.With("err", err).Error("failed to parse steamid64")
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		// Client error: send them back to the index, like /resolve does.
+		responses.CacheControlNoCache(w, r)
+		v := url.Values{"error": {"Invalid SteamID64"}}
+		if len(steamID64) <= maxQueryLen {
+			v.Set("q", steamID64)
+		}
+		http.Redirect(w, r, "/?"+v.Encode(), http.StatusFound)
 		return
 	}
 
@@ -334,7 +365,7 @@ func GetRouter(steamAPI *steamapi.SteamAPI, db *db.RedisStore) *chi.Mux {
 	})
 
 	r.Get("/id/{customurl}", func(w http.ResponseWriter, r *http.Request) {
-		v := url.Values{"q": {chi.URLParam(r, "customurl")}}
+		v := url.Values{"q": {pathParam(r, "customurl")}}
 		http.Redirect(w, r, "/?"+v.Encode(), http.StatusSeeOther)
 	})
 
